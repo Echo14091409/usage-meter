@@ -613,10 +613,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hosting = NSHostingController(rootView: Panel(m: model))
         popover.contentViewController = hosting
         popover.behavior = .transient
+        // A status item with no saved position can stay invisible under Thaw on macOS 27
+        // (same fix as Bogey). Written only if absent, so a Cmd-drag by the user wins.
+        let positionKey = "NSStatusItem Preferred Position UsageMeterStatusItem"
+        if UserDefaults.standard.object(forKey: positionKey) == nil {
+            UserDefaults.standard.set(300.0, forKey: positionKey)
+        }
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.target = self
         item.button?.action = #selector(toggle)
         item.button?.imagePosition = .imageLeading
+        // Fixed identity for menu bar managers (Thaw keys items by AX title, which would
+        // otherwise follow the changing percentage and look like a new item on every update).
+        item.autosaveName = "UsageMeterStatusItem"
+        item.button?.setAccessibilityIdentifier("UsageMeterStatusItem")
         watcher = model.objectWillChange.sink { [weak self] in DispatchQueue.main.async { self?.sync() } }
         Notifier.shared.start()
         model.onHistory = { [weak self] in self?.showHistory() }
@@ -630,6 +640,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func sync() {
         item.button?.image = gaugeIcon(fraction: model.stale ? nil : model.fiveHour.map { $0 / 100 }, size: 18)
         item.button?.title = model.barText
+        item.button?.setAccessibilityTitle("Usage Meter")
+        item.button?.setAccessibilityValue(model.barText)
         item.button?.toolTip = model.limits.map { "Usage Meter · limits as of \(ago($0.asOf))" } ?? "Usage Meter"
         if popover.isShown { popover.contentSize = hosting.view.fittingSize }
     }
