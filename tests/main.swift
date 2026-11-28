@@ -286,6 +286,30 @@ check(Alerts.urgency(nil, now: aNow) == nil, "no reading: nothing")
 var oldSnap = snap(fable: 98); oldSnap.as_of = aNow.timeIntervalSince1970 - 6 * 3600
 check(Alerts.urgency(oldSnap, now: aNow)?.level == .critical, "an old Fable reading still counts until its reset (use only rises)")
 
+// 12c. Menu bar choice: which limits, side by side or cycling.
+let barSnap = snap(five: 12.4, week: 40, fable: 30)
+check(Bar.choices(barSnap).map { $0.key } == ["five", "week", "model:Fable"], "choices include the plan's model limit")
+check(Bar.choices(snap(five: 1)).count == 2, "no model limit on the plan: two choices")
+check(Bar.show(Bar.entries(barSnap, selected: ["five"], now: aNow), selected: ["five"], cycle: 0, tick: 0).text == " 12%",
+      "only 5-hour: the bar looks as before")
+let three = Bar.entries(barSnap, selected: ["model:Fable", "five", "week"], now: aNow)
+check(three.map { $0.label } == ["5h", "wk", "Fable"], "entries in panel order, not click order")
+let side = Bar.show(three, selected: ["five", "week", "model:Fable"], cycle: 0, tick: 7)
+check(side.text == " 5h 12% · wk 40% · Fable 30%", "side by side, got '\(side.text)'")
+check(side.needle == 0.124, "side by side: needle follows the first")
+let c0 = Bar.show(three, selected: ["five", "week"], cycle: 5, tick: 0), c4 = Bar.show(three, selected: ["five", "week"], cycle: 5, tick: 4)
+check(c0.text == " 5h 12%" && c4.text == " wk 40%" && c4.needle == 0.4, "cycling moves on and wraps, got '\(c0.text)' '\(c4.text)'")
+check(Bar.show(Bar.entries(barSnap, selected: ["week"], now: aNow), selected: ["week"], cycle: 5, tick: 3).text == " wk 40%",
+      "a single non-5-hour limit is labelled and does not cycle")
+check(Bar.allTexts(three, selected: ["five", "week", "model:Fable"], cycle: 3).count == 3, "every cycle text is measured")
+check(Bar.entries(barSnap, selected: ["five"], now: aNow.addingTimeInterval(21 * 60)).isEmpty, "an old reading: nothing in the bar")
+var oldFable = barSnap; oldFable.models?[0].as_of = aNow.timeIntervalSince1970 - 3600
+check(Bar.entries(oldFable, selected: ["five", "model:Fable"], now: aNow).map { $0.key } == ["five"], "an old Fable figure is left out")
+let resetFive = snap(five: 80, fiveReset: at(2026, 11, 19, 18, 0), week: 40)
+check(Bar.entries(resetFive, selected: ["five"], now: aNow).first?.used == 0, "a 5-hour window that has reset shows 0 %")
+check(Bar.show([], selected: ["five"], cycle: 5, tick: 1).text == "", "nothing to show: empty")
+check(Bar.load(nil) == ["five"] && Bar.load([]) == ["five"] && Bar.load(["week"]) == ["week"], "saved choice falls back to 5-hour")
+
 // 13. Update check: reading the version out of the repository's Info.plist and comparing versions.
 let plist = Data("""
 <?xml version="1.0" encoding="UTF-8"?>

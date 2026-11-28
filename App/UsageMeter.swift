@@ -31,6 +31,20 @@ final class Model: ObservableObject {
     @Published var showInBar = UserDefaults.standard.object(forKey: "showInBar") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showInBar, forKey: "showInBar") }
     }
+    /// Which limits the menu bar shows (`Bar` keys); never empty.
+    @Published var barLimits = Bar.load(UserDefaults.standard.stringArray(forKey: "barLimits")) {
+        didSet { UserDefaults.standard.set(barLimits, forKey: "barLimits") }
+    }
+    /// Seconds per limit when several are picked; 0 = side by side.
+    @Published var barCycle = UserDefaults.standard.object(forKey: "barCycle") as? Int ?? 0 {
+        didSet { UserDefaults.standard.set(barCycle, forKey: "barCycle") }
+    }
+    /// Ticks or unticks a limit for the menu bar; the last one stays.
+    func setBar(_ key: String, _ on: Bool) {
+        if on { if !barLimits.contains(key) { barLimits.append(key) } }
+        else if barLimits.count > 1 { barLimits.removeAll { $0 == key } }
+    }
+    var barEntries: [Bar.Entry] { Bar.entries(limits, selected: barLimits, staleAfter: Model.staleAfter) }
     /// Result of the last manual update check ("" = not checked).
     @Published var updateNote = ""
     @Published var updateAvailable = false
@@ -126,9 +140,10 @@ final class Model: ObservableObject {
     var modelWeeks: [ModelWindow] { limits?.models ?? [] }
     func stale(_ w: ModelWindow) -> Bool { stale || Date().timeIntervalSince(w.asOf) > Model.staleAfter }
 
+    /// Every picked limit side by side, for VoiceOver and the tooltip (cycling or not).
     var barText: String {
-        guard showInBar, !stale, let p = fiveHour else { return "" }
-        return " \(Int(p.rounded()))%"
+        guard showInBar else { return "" }
+        return Bar.show(barEntries, selected: barLimits, cycle: 0, tick: 0).text
     }
 
     /// Seconds since the last keyboard, mouse or trackpad input anywhere on the Mac.
@@ -542,7 +557,28 @@ struct Panel: View {
                 Text("For the 5-hour, weekly and model limits of every account. Each notification comes once per limit window.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Toggle("Show 5-hour % in the menu bar", isOn: $m.showInBar)
+            HStack(spacing: 10) {
+                Text("Menu bar")
+                ForEach(Bar.choices(m.limits), id: \.key) { c in
+                    Toggle(c.name, isOn: Binding(get: { m.barLimits.contains(c.key) }, set: { m.setBar(c.key, $0) }))
+                        .toggleStyle(.checkbox)
+                }
+                Spacer()
+            }
+            if m.barLimits.count > 1 {
+                HStack {
+                    Text("Show them")
+                    Picker("", selection: $m.barCycle) {
+                        ForEach(Bar.cycleChoices, id: \.self) { s in
+                            Text(s == 0 ? "Side by side" : "One at a time, \(s) s each").tag(s)
+                        }
+                    }.labelsHidden().fixedSize()
+                    Spacer()
+                }
+            }
+            Toggle("Show the % beside the gauge", isOn: $m.showInBar)
+            Text("The needle follows the first picked limit, or the one on show while they take turns.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if #available(macOS 13.0, *) {
                 Toggle("Open at login", isOn: Binding(get: { m.launchAtLogin }, set: { m.setLaunchAtLogin($0) }))
             }
@@ -641,6 +677,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let u = Alerts.urgency(model.limits)
         if u?.level != urgency?.level { setBlink(u?.level) }
         urgency = u
+        let cycling = model.barCycle > 0 && model.barEntries.count > 1 ? model.barCycle : 0
+        if cycling != cycleSeconds { setCycle(cycling) }
         drawItem()
         let warning = u.map { " · \($0.name) at \(Int($0.used.rounded()))%" } ?? ""
         item.button?.setAccessibilityTitle("Usage Meter")
@@ -670,17 +708,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         blinkTimer = t
     }
 
-    func drawItem() {
-        let fraction = model.stale ? nil : model.fiveHour.map { $0 / 100 }
-        if let u = urgency, blinkOn {
-            let c: NSColor = u.level == .critical ? .systemRed : .systemOrange
-            item.button?.image = gaugeIcon(fraction: fraction, size: 18, tint: c)
-            item.button?.attributedTitle = NSAttributedString(string: model.barText,
-                attributes: [.foregroundColor: c, .font: NSFont.menuBarFont(ofSize: 0)])
-        } else {
-            item.button?.image = gaugeIcon(fraction: fraction, size: 18)
-            item.button?.title = model.barText
+    /// Several limits taking turns in the menu bar: which one is on show, and how often it moves on (0 = not cycling).
+    var cycleTimer: Timer?
+    var cycleSeconds = 0
+    var cycleTick = 0
+
+    func setCycle(_ seconds: Int) {
+        cycleTimer?.invalidate(); cycleTimer = nil
+        cycleSeconds = seconds; cycleTick = 0
+        guard seconds > 0 else { return }
+        let t = Timer(timeInterval: TimeInterval(seconds), repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self else { return }
+                self.cycleTick += 1
+                self.drawItem()
+            }
         }
+        RunLoop.main.add(t, forMode: .common)
+        cycleTimer = t
+    }
+
+    func drawItem() {
+        guard let button = item.button else { return }
+        let entries = model.barEntries, picked = model.barLimits
+        let shown = Bar.show(entries, selected: picked, cycle: cycleSeconds, tick: cycleTick)
+        let text = model.showInBar ? shown.text : ""
+        let tint: NSColor? = urgency.flatMap { u in blinkOn ? (u.level == .critical ? .systemRed : .systemOrange) : nil }
+        // Even-width digits, so the item does not twitch as a figure changes.
+        let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
+        func setTitle(_ s: String) {
+            if let c = tint {
+                button.attributedTitle = NSAttributedString(string: s, attributes: [.foregroundColor: c, .font: font])
+            } else {
+                button.font = font
+                button.title = s                    // plain title: follows the menu bar's light/dark colour
+            }
+        }
+        button.image = gaugeIcon(fraction: shown.needle, size: 18, tint: tint)
+        // While limits take turns, keep the item as wide as its widest text so the icons beside it do not jump.
+        if model.showInBar && cycleSeconds > 0 {
+            var widest: CGFloat = 0
+            for s in Bar.allTexts(entries, selected: picked, cycle: cycleSeconds) {
+                setTitle(s)
+                widest = max(widest, button.fittingSize.width)
+            }
+            item.length = widest
+        } else {
+            item.length = NSStatusItem.variableLength
+        }
+        setTitle(text)
     }
 
     func showHistory() {
