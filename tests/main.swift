@@ -274,6 +274,18 @@ Alerts.save(ast)
 check(Alerts.load().limits.count == ast.limits.count && !ast.limits.isEmpty, "state saved and loaded")
 
 
+// 12b. Menu bar warning: orange above 90 %, red from 97 %, for whichever limit is highest (Fable included).
+check(Alerts.urgency(snap(five: 50, week: 90, fable: 40), now: aNow)?.level == nil, "90 % exactly: no warning")
+check(Alerts.urgency(snap(five: 50, week: 90.5), now: aNow)?.level == .warn, "90.5 % weekly: orange")
+check(Alerts.urgency(snap(five: 10, week: 60, fable: 96.9), now: aNow)?.level == .warn, "Fable 96.9 %: orange")
+let fableHot = Alerts.urgency(snap(five: 92, week: 60, fable: 97), now: aNow)
+check(fableHot?.level == .critical && fableHot?.name == "Fable weekly", "Fable 97 % wins over 5-hour 92 %: red, got \(String(describing: fableHot))")
+check(Alerts.urgency(snap(five: 100), now: aNow)?.level == .critical, "5-hour full: red")
+check(Alerts.urgency(snap(five: 99, fiveReset: at(2026, 11, 19, 18, 0)), now: aNow) == nil, "a window that has reset: nothing")
+check(Alerts.urgency(nil, now: aNow) == nil, "no reading: nothing")
+var oldSnap = snap(fable: 98); oldSnap.as_of = aNow.timeIntervalSince1970 - 6 * 3600
+check(Alerts.urgency(oldSnap, now: aNow)?.level == .critical, "an old Fable reading still counts until its reset (use only rises)")
+
 // 13. Update check: reading the version out of the repository's Info.plist and comparing versions.
 let plist = Data("""
 <?xml version="1.0" encoding="UTF-8"?>

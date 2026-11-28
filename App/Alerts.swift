@@ -80,6 +80,27 @@ enum Alerts {
         return out
     }
 
+    /// How close a reading is to running out, for the menu bar icon.
+    enum Level: Int { case warn = 1, critical = 2 }
+    struct Urgency: Equatable { var level: Level; var name: String; var used: Double }
+    /// Orange when a limit is above this %, red from `criticalAt`.
+    static let warnAbove = 90.0, criticalAt = 97.0
+
+    /// The most-used limit (5-hour, weekly, or a model's weekly such as Fable) when it is past `warnAbove`.
+    /// Old readings still count until their window resets: within a window the used % only rises,
+    /// and the Fable figure is only read at a check, so it is often older than the others.
+    static func urgency(_ snap: LimitSnapshot?, now: Date = Date()) -> Urgency? {
+        guard let snap = snap else { return nil }
+        var all: [(String, Window)] = []
+        if let w = snap.five_hour { all.append(("5-hour", w)) }
+        if let w = snap.seven_day { all.append(("Weekly", w)) }
+        for m in snap.models ?? [] { all.append(("\(m.name) weekly", m.window)) }
+        guard let top = all.filter({ $0.1.resetDate > now }).max(by: { $0.1.used_percentage < $1.1.used_percentage }),
+              top.1.used_percentage > warnAbove else { return nil }
+        let used = top.1.used_percentage
+        return Urgency(level: used >= criticalAt ? .critical : .warn, name: top.0, used: used)
+    }
+
     static func clock(_ d: Date, now: Date) -> String {
         let f = DateFormatter()
         f.dateFormat = Calendar.current.isDate(d, inSameDayAs: now) ? "HH:mm" : "EEE HH:mm"

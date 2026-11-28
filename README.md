@@ -27,7 +27,7 @@ It uses only what Claude Code itself provides on your Mac: no claude.ai cookies,
 | **Notifications** (off until you turn them on) | The same readings | When a limit passes a level you pick (50, 70, 80 or 90%) and at 100%; optionally when it is on pace to run out before the reset (from 30% used), and when a limit you were warned about has reset. For the 5-hour, weekly and model limits of every account, each once per limit window. |
 | **Claude Code tokens**: last 5 h, today, 7 days, per model | Claude Code's session logs in `~/.claude/projects` | Includes cached input, so totals are large. Anthropic calls the log format internal, so this part can break after a Claude Code update. |
 
-The gauge needle in the menu bar follows the 5-hour figure, with the % beside it while it is fresh.
+The gauge needle in the menu bar follows the 5-hour figure, with the % beside it while it is fresh. The icon blinks **orange** when any limit (5-hour, weekly or a model limit such as Fable) is above 90%, and **red** (faster) from 97%; the tooltip names the limit. A reading still counts until its window resets, since the used % only rises within a window. With Reduce Motion on, it stays coloured instead of blinking.
 
 How it compares with other Claude usage meters (open source and paid): [docs/COMPARISON.md](docs/COMPARISON.md).
 

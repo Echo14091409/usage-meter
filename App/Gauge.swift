@@ -35,11 +35,12 @@ func drawGauge(in rect: CGRect, fraction: Double?, color: NSColor, accent: NSCol
     NSBezierPath(ovalIn: CGRect(x: c.x - 1.4 * u, y: c.y - 1.4 * u, width: 2.8 * u, height: 2.8 * u)).fill()
 }
 
-func gaugeIcon(fraction: Double?, size: CGFloat) -> NSImage {
+/// `tint` nil = a template image that follows the menu bar's colours; otherwise drawn in that colour.
+func gaugeIcon(fraction: Double?, size: CGFloat, tint: NSColor? = nil) -> NSImage {
     let img = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-        drawGauge(in: rect, fraction: fraction, color: .black, accent: .black)
+        drawGauge(in: rect, fraction: fraction, color: tint ?? .black, accent: tint ?? .black)
         return true
     }
-    img.isTemplate = true
+    img.isTemplate = tint == nil
     return img
 }

@@ -638,12 +638,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func sync() {
-        item.button?.image = gaugeIcon(fraction: model.stale ? nil : model.fiveHour.map { $0 / 100 }, size: 18)
-        item.button?.title = model.barText
+        let u = Alerts.urgency(model.limits)
+        if u?.level != urgency?.level { setBlink(u?.level) }
+        urgency = u
+        drawItem()
+        let warning = u.map { " · \($0.name) at \(Int($0.used.rounded()))%" } ?? ""
         item.button?.setAccessibilityTitle("Usage Meter")
-        item.button?.setAccessibilityValue(model.barText)
-        item.button?.toolTip = model.limits.map { "Usage Meter · limits as of \(ago($0.asOf))" } ?? "Usage Meter"
+        item.button?.setAccessibilityValue(model.barText + warning)
+        item.button?.toolTip = (model.limits.map { "Usage Meter · limits as of \(ago($0.asOf))" } ?? "Usage Meter") + warning
         if popover.isShown { popover.contentSize = hosting.view.fittingSize }
+    }
+
+    /// A limit past 90 % (orange) or 97 % (red), whichever limit it is; nil = normal icon.
+    var urgency: Alerts.Urgency?
+    var blinkTimer: Timer?
+    var blinkOn = true
+
+    /// Red blinks faster than orange. With Reduce Motion on, the icon stays coloured instead of blinking.
+    func setBlink(_ level: Alerts.Level?) {
+        blinkTimer?.invalidate(); blinkTimer = nil
+        blinkOn = true
+        guard let level = level, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let t = Timer(timeInterval: level == .critical ? 0.4 : 0.8, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self else { return }
+                self.blinkOn.toggle()
+                self.drawItem()
+            }
+        }
+        RunLoop.main.add(t, forMode: .common)       // keeps blinking while a menu is open
+        blinkTimer = t
+    }
+
+    func drawItem() {
+        let fraction = model.stale ? nil : model.fiveHour.map { $0 / 100 }
+        if let u = urgency, blinkOn {
+            let c: NSColor = u.level == .critical ? .systemRed : .systemOrange
+            item.button?.image = gaugeIcon(fraction: fraction, size: 18, tint: c)
+            item.button?.attributedTitle = NSAttributedString(string: model.barText,
+                attributes: [.foregroundColor: c, .font: NSFont.menuBarFont(ofSize: 0)])
+        } else {
+            item.button?.image = gaugeIcon(fraction: fraction, size: 18)
+            item.button?.title = model.barText
+        }
     }
 
     func showHistory() {
