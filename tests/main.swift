@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 // Run with: zsh build.sh test
 // Times are written out in the local zone, so the tests fix one (CI machines run in UTC).
@@ -309,6 +310,15 @@ let resetFive = snap(five: 80, fiveReset: at(2026, 11, 19, 18, 0), week: 40)
 check(Bar.entries(resetFive, selected: ["five"], now: aNow).first?.used == 0, "a 5-hour window that has reset shows 0 %")
 check(Bar.show([], selected: ["five"], cycle: 5, tick: 1).text == "", "nothing to show: empty")
 check(Bar.load(nil) == ["five"] && Bar.load([]) == ["five"] && Bar.load(["week"]) == ["week"], "saved choice falls back to 5-hour")
+
+// 12d. The panel never gets taller than the screen it opens on (it scrolls instead).
+let tall = CGSize(width: 340, height: 1141)
+let laptop = PanelFit.size(natural: tall, visibleHeight: 991, legacyScroller: 0)
+check(laptop.height <= 991 - 26 && laptop.height > 900 && laptop.width == 340, "a panel too tall for the screen is capped, got \(laptop)")
+check(PanelFit.size(natural: tall, visibleHeight: 1407, legacyScroller: 0) == tall, "a panel that fits keeps its size")
+check(PanelFit.size(natural: tall, visibleHeight: 991, legacyScroller: 15).width == 355, "an always-visible scroll bar gets its own room")
+check(PanelFit.size(natural: tall, visibleHeight: 1407, legacyScroller: 15).width == 340, "no scroll bar needed: no extra width")
+check(PanelFit.size(natural: tall, visibleHeight: nil, legacyScroller: 0) == tall, "unknown screen: natural size")
 
 // 13. Update check: reading the version out of the repository's Info.plist and comparing versions.
 let plist = Data("""

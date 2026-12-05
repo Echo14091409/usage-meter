@@ -388,7 +388,18 @@ struct DayBars: View {
 
 struct Panel: View {
     @ObservedObject var m: Model
+    /// True in the popover, where everything above the buttons scrolls when the screen is too short for it.
+    /// False = natural height, for measuring and screenshots.
+    var scrolls = false
     var body: some View {
+        VStack(spacing: 0) {
+            if scrolls { ScrollView(.vertical) { content } } else { content }
+            Divider()
+            footer.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 14).frame(width: 340)
+        }
+    }
+
+    var content: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Image(nsImage: gaugeIcon(fraction: m.fiveHour.map { $0 / 100 }, size: 28))
@@ -486,7 +497,7 @@ struct Panel: View {
             }
             settings
         }
-        .padding(14)
+        .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 12)
         .frame(width: 340)
     }
 
@@ -599,6 +610,10 @@ struct Panel: View {
                 Text(m.updateNote).font(.caption).foregroundStyle(m.updateAvailable ? Color.orange : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+    }
+
+    /// Stays in view below the scrolling part.
+    var footer: some View {
             HStack {
                 Text("Usage Meter \(appVersion)").font(.caption).foregroundStyle(.secondary)
                 Spacer()
@@ -627,6 +642,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let popover = NSPopover()
     var item: NSStatusItem!
     var hosting: NSHostingController<Panel>!
+    /// The same panel without scrolling, never shown: tells how tall it wants to be.
+    var measuring: NSHostingController<Panel>!
     var watcher: AnyCancellable?
     var historyWindow: NSWindow?
 
@@ -646,7 +663,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        hosting = NSHostingController(rootView: Panel(m: model))
+        hosting = NSHostingController(rootView: Panel(m: model, scrolls: true))
+        measuring = NSHostingController(rootView: Panel(m: model))
         popover.contentViewController = hosting
         popover.behavior = .transient
         // A status item with no saved position can stay invisible under Thaw on macOS 27
@@ -684,7 +702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.setAccessibilityTitle("Usage Meter")
         item.button?.setAccessibilityValue(model.barText + warning)
         item.button?.toolTip = (model.limits.map { "Usage Meter · limits as of \(ago($0.asOf))" } ?? "Usage Meter") + warning
-        if popover.isShown { popover.contentSize = hosting.view.fittingSize }
+        if popover.isShown { fitPanel() }
     }
 
     /// A limit past 90 % (orange) or 97 % (red), whichever limit it is; nil = normal icon.
@@ -779,6 +797,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         historyWindow?.makeKeyAndOrderFront(nil)
     }
 
+    /// Natural size, or as tall as the menu bar item's screen allows.
+    func fitPanel() {
+        let legacy = NSScroller.preferredScrollerStyle == .legacy
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        let screen = item.button?.window?.screen ?? NSScreen.main
+        measuring.view.layoutSubtreeIfNeeded()      // a view that is never shown reports its old size otherwise
+        let size = PanelFit.size(natural: measuring.view.fittingSize, visibleHeight: screen?.visibleFrame.height, legacyScroller: legacy)
+        if popover.contentSize != size { popover.contentSize = size }
+    }
+
     @objc func toggle() {
         if popover.isShown { popover.performClose(nil) } else { showPanel() }
     }
@@ -786,7 +814,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func showPanel() {
         guard let b = item.button, !popover.isShown else { return }
         model.refresh()
-        popover.contentSize = hosting.view.fittingSize
+        fitPanel()
         popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
         NSApp.activate(ignoringOtherApps: true)
         hosting.view.window?.makeKey()
