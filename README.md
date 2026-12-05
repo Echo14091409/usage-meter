@@ -52,7 +52,7 @@ cd usage-meter
 zsh build.sh install
 ```
 
-The last command builds a universal app, copies it to `/Applications` and opens it. To update later, run `git pull` in that folder and `zsh build.sh install` again. **Check for updates** at the bottom of the panel tells you whether there is a newer version; it never checks by itself. Then, in the panel, click **Connect to Claude Code**: it adds a `statusLine` entry to `~/.claude/settings.json` (a backup is kept as `settings.json.bak-usage-meter`). It will not replace a status line you already have.
+The last command builds a universal app, copies it to `/Applications` and opens it. To update later, run `git pull` in that folder and `zsh build.sh install` again. **Check for updates** at the bottom of the panel tells you whether there is a newer version; it never checks by itself. Then, in the panel, click **Add status line to Claude Code**: it adds a `statusLine` entry to `~/.claude/settings.json` (a backup is kept as `settings.json.bak-usage-meter`), so terminal Claude Code sessions pass on your limits after each reply. It will not replace a status line you already have. It does not sign anything in: if Claude Code itself is signed out (for example its login expired), the panel says so and **Sign in…** opens Terminal on `claude auth login`.
 
 ## Windows (experimental)
 
@@ -105,7 +105,7 @@ Other options: `--check-update` (the same check as the button, from Terminal), `
 
 ## Uninstall
 
-Click **Disconnect** in the panel, quit the app, and delete `/Applications/Usage Meter.app` and `~/Library/Application Support/Usage Meter`.
+Click **Remove** next to "Status line on" in the panel, quit the app, and delete `/Applications/Usage Meter.app` and `~/Library/Application Support/Usage Meter`.
 
 ## Licence
 

@@ -70,18 +70,22 @@ enum Accounts {
     static func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
     /// What Terminal runs to sign an added account in: Claude Code's own `auth login`, pointed at the account's folder.
+    /// For the main account it signs Claude Code's normal login back in (no `CLAUDE_CONFIG_DIR`).
     static func signInScript(for id: String, claude: String) -> String {
         let c = shellQuote(claude)
+        let setup = configDir(id).map { "export CLAUDE_CONFIG_DIR=\(shellQuote($0.path))" } ?? "unset CLAUDE_CONFIG_DIR"
+        let intro = id == mainID
+            ? "echo \"Usage Meter: Claude Code is signed out. Sign in again to see your limits.\"\necho \"Claude Code opens your browser.\""
+            : "echo \"Usage Meter: sign in to the Claude account you want to add.\"\necho \"Claude Code opens your browser. Your main Claude Code login is not changed.\""
         return """
         #!/bin/zsh
-        export CLAUDE_CONFIG_DIR=\(shellQuote(configDir(id)?.path ?? ""))
+        \(setup)
         clear
-        echo "Usage Meter: sign in to the Claude account you want to add."
-        echo "Claude Code opens your browser. Your main Claude Code login is not changed."
+        \(intro)
         echo
         \(c) auth login --claudeai
         echo
-        echo "You can close this window. Usage Meter shows the account within a few seconds of a successful sign-in."
+        echo "You can close this window. Usage Meter updates within a few seconds of a successful sign-in."
 
         """
     }
@@ -102,6 +106,20 @@ enum Accounts {
         guard let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return Status() }
         return Status(loggedIn: o["loggedIn"] as? Bool ?? false, email: o["email"] as? String,
                       plan: o["subscriptionType"] as? String)
+    }
+
+    /// True only when `claude auth status` answered and said "not signed in"
+    /// (no answer, or output that is not its JSON, is not taken as signed out).
+    static func parseSignedOut(_ text: String) -> Bool {
+        guard let o = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+              let loggedIn = o["loggedIn"] as? Bool else { return false }
+        return !loggedIn
+    }
+
+    /// Whether Claude Code says this account's login is gone (expired or signed out).
+    static func signedOut(_ id: String) -> Bool {
+        guard let claude = Limits.claudePath() else { return false }
+        return parseSignedOut(Limits.runProcess(claude, ["auth", "status"], env: environment(id), timeout: 20).out)
     }
 
     /// Asks Claude Code whether this account is signed in.

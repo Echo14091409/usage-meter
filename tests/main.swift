@@ -320,6 +320,15 @@ check(PanelFit.size(natural: tall, visibleHeight: 991, legacyScroller: 15).width
 check(PanelFit.size(natural: tall, visibleHeight: 1407, legacyScroller: 15).width == 340, "no scroll bar needed: no extra width")
 check(PanelFit.size(natural: tall, visibleHeight: nil, legacyScroller: 0) == tall, "unknown screen: natural size")
 
+// 12e. Signed-out detection: only Claude Code's own "loggedIn": false counts.
+check(Accounts.parseSignedOut(#"{"loggedIn": false, "authMethod": "none"}"#), "loggedIn false = signed out")
+check(!Accounts.parseSignedOut(#"{"loggedIn": true, "email": "a@b.c"}"#), "loggedIn true = signed in")
+check(!Accounts.parseSignedOut(""), "no answer is not taken as signed out")
+check(!Accounts.parseSignedOut("error: something"), "non-JSON is not taken as signed out")
+check(!Accounts.parseSignedOut(#"{"authMethod": "none"}"#), "no loggedIn field is not taken as signed out")
+check(Accounts.signInScript(for: Accounts.mainID, claude: "/x/claude").contains("unset CLAUDE_CONFIG_DIR"), "main sign-in uses the normal login")
+check(Accounts.signInScript(for: "ab12", claude: "/x/claude").contains("export CLAUDE_CONFIG_DIR="), "added account keeps its own folder")
+
 // 13. Update check: reading the version out of the repository's Info.plist and comparing versions.
 let plist = Data("""
 <?xml version="1.0" encoding="UTF-8"?>

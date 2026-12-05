@@ -77,6 +77,8 @@ final class Model: ObservableObject {
     @Published var others: [(account: Account, limits: LimitSnapshot?)] = []
     /// An added account whose sign-in in Terminal the app is waiting for.
     @Published var waitingFor: String?
+    /// Accounts whose last check failed because Claude Code is signed out (its login expired or was removed).
+    @Published var signedOut: Set<String> = []
     private var logs: [String: UsageLog] = [:]
     /// The selected account's session logs (an added account has its own folder of them).
     var log: UsageLog {
@@ -170,6 +172,7 @@ final class Model: ObservableObject {
         let all = accounts, shown = selected
         Task.detached {
             var problem: String?
+            var out: Set<String> = []
             for a in all {
                 do {
                     _ = try Limits.fetchLive(account: a.id)
@@ -177,11 +180,20 @@ final class Model: ObservableObject {
                     if a.id != Accounts.mainID, a.name.hasPrefix("Account "), let e = Accounts.status(a.id).email {
                         Accounts.rename(a.id, to: e)
                     }
-                } catch { if a.id == shown { problem = error.localizedDescription } }
+                } catch {
+                    // A signed-out Claude Code still answers /usage, just without limits: say why instead.
+                    let gone = Accounts.signedOut(a.id)
+                    if gone { out.insert(a.id) }
+                    if a.id == shown {
+                        problem = gone ? "Claude Code is signed out (its login expired or was removed), so it cannot report limits. Click Sign in…"
+                                       : error.localizedDescription
+                    }
+                }
             }
-            let failed = problem
+            let failed = problem, signedOut = out
             await MainActor.run {
                 self.checking = false
+                self.signedOut = signedOut
                 if let p = failed, shown == self.selected { self.message = p }
                 self.refresh()
             }
@@ -247,21 +259,27 @@ final class Model: ObservableObject {
         signIn(a.id)
     }
 
-    /// Opens Terminal with `claude auth login` for an added account and waits (up to 10 minutes) for it to succeed.
+    /// Opens Terminal with `claude auth login` for an account (the main one too, after its login expired)
+    /// and waits (up to 10 minutes) for it to succeed.
     func signIn(_ id: String) {
         guard let claude = Limits.claudePath() else { message = "Claude Code (the claude command) was not found."; return }
         do { NSWorkspace.shared.open(try Accounts.writeSignInCommand(for: id, claude: claude)) }
         catch { message = "Could not start the sign-in: \(error.localizedDescription)"; return }
         waitingFor = id
-        message = "Terminal opened: sign in there with the account to add. This panel updates by itself."
+        message = id == Accounts.mainID
+            ? "Terminal opened: sign Claude Code in there. This panel updates by itself."
+            : "Terminal opened: sign in there with the account to add. This panel updates by itself."
         Task.detached {
             for _ in 0..<120 {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 guard await MainActor.run(body: { self.waitingFor == id }) else { return }
                 let s = Accounts.status(id)
                 if s.loggedIn {
-                    if let e = s.email { Accounts.rename(id, to: e) }
-                    await MainActor.run { self.waitingFor = nil; self.message = ""; self.refresh(); self.checkLive() }
+                    if id != Accounts.mainID, let e = s.email { Accounts.rename(id, to: e) }
+                    await MainActor.run {
+                        self.waitingFor = nil; self.message = ""; self.signedOut.remove(id)
+                        self.refresh(); self.checkLive()
+                    }
                     return
                 }
             }
@@ -289,7 +307,11 @@ final class Model: ObservableObject {
     }
 
     func setHook(_ on: Bool) {
-        do { try Limits.setHook(on); message = on ? "Connected. Limits appear after your next Claude Code reply in a terminal." : "Disconnected." }
+        do {
+            try Limits.setHook(on)
+            message = on ? "Status line added. It passes on limits after your Claude Code replies in a terminal. It does not sign Claude Code in."
+                         : "Status line removed. Refresh still checks your limits."
+        }
         catch { message = error.localizedDescription }
         refresh()
     }
@@ -466,6 +488,17 @@ struct Panel: View {
                 Button("Sign in…") { m.signIn(m.selected) }
             }
 
+            if m.signedOut.contains(m.selected) && (m.isMain || m.limits != nil) {
+                HStack(alignment: .firstTextBaseline) {
+                    Label(m.waitingFor == m.selected ? "Waiting for you to sign in in Terminal…" : "Claude Code is signed out",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(Color.orange)
+                    Spacer()
+                    Button("Sign in…") { m.signIn(m.selected) }
+                        .help("Opens Terminal on Claude Code's own sign-in (claude auth login). You sign in in the browser.")
+                }
+            }
+
             if m.isMain || m.usage.last7d.replies > 0 { tokens }
 
             Divider()
@@ -474,14 +507,16 @@ struct Panel: View {
             HStack {
                 switch m.hook {
                 case .ours:
-                    Label("Connected to Claude Code", systemImage: "checkmark.circle.fill")
+                    Label("Status line on", systemImage: "checkmark.circle.fill")
                         .font(.caption).foregroundStyle(Color.green)
+                        .help("Claude Code's status line passes on your limits after each reply in a terminal. This is not a sign-in.")
                     Spacer()
-                    Button("Disconnect") { m.setHook(false) }
+                    Button("Remove") { m.setHook(false) }
                 case .other:
                     Text("Claude Code uses another status line").font(.caption).foregroundStyle(.secondary)
                 case .none, .unreadable:
-                    Button("Connect to Claude Code") { m.setHook(true) }
+                    Button("Add status line to Claude Code") { m.setHook(true) }
+                        .help("Lets Claude Code pass on your limits after each reply in a terminal. Edits ~/.claude/settings.json; it does not sign anything in.")
                 }
             }
             }
@@ -835,6 +870,7 @@ func screenshot(to path: String, dark: Bool, history: Bool = false) -> Bool {
     m.hook = Limits.hookState()
     m.usage = m.log.summary()
     m.daily = History.daily(h, activity: m.usage.activity)
+    if Accounts.signedOut(m.selected) { m.signedOut = [m.selected] }
     let host = NSHostingView(rootView: (history ? AnyView(HistoryContent(m: m)) : AnyView(Panel(m: m)))
         .background(Color(NSColor.windowBackgroundColor)))
     host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
